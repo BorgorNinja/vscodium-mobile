@@ -56,6 +56,25 @@ import kotlinx.coroutines.launch
 
 private enum class RightPanel { NONE, SETTINGS }
 
+/**
+ * Converts a SAF tree URI's last path segment to an absolute path that
+ * Termux/bash can cd into.
+ *
+ * Handles:
+ *   primary:Download/Project → /storage/emulated/0/Download/Project
+ *   home:myproject           → /data/data/com.termux/files/home/myproject
+ */
+private fun safUriToTermuxPath(uri: Uri?): String? {
+    val segment = uri?.lastPathSegment ?: return null
+    return when {
+        segment.startsWith("primary:") ->
+            "/storage/emulated/0/${segment.removePrefix("primary:")}"
+        segment.startsWith("home:") ->
+            "/data/data/com.termux/files/home/${segment.removePrefix("home:")}"
+        else -> null
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen() {
@@ -71,6 +90,12 @@ fun MainScreen() {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var rightPanel by remember { mutableStateOf(RightPanel.NONE) }
     var showTerminal by remember { mutableStateOf(false) }
+
+    // Derive an absolute path from the currently-open SAF folder so the
+    // terminal can cd there automatically on connect.
+    val currentFolderPath = remember(fileTreeViewModel.rootUri) {
+        safUriToTermuxPath(fileTreeViewModel.rootUri)
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
@@ -144,8 +169,6 @@ fun MainScreen() {
                 )
             },
             bottomBar = {
-                // VS Code's signature blue status bar, present across both the
-                // editor and settings panels.
                 StatusBar(activeTab = editorViewModel.activeTab)
             }
         ) { padding ->
@@ -170,7 +193,11 @@ fun MainScreen() {
                             HorizontalDivider()
                         }
 
-                        Box(modifier = Modifier.weight(if (showTerminal) 0.6f else 1f)) {
+                        // Editor always fills remaining space above the terminal.
+                        // Using weight(1f) here (not a fraction) means the terminal
+                        // below keeps its intrinsic fixed height, so the output area
+                        // stays visible even when the soft keyboard is open.
+                        Box(modifier = Modifier.weight(1f)) {
                             val activeTab = editorViewModel.activeTab
                             if (activeTab != null) {
                                 CodeEditorField(
@@ -189,7 +216,13 @@ fun MainScreen() {
 
                         if (showTerminal) {
                             HorizontalDivider()
-                            TerminalPanel(modifier = Modifier.weight(0.4f))
+                            // No weight — the panel uses its own intrinsic height
+                            // (~300 dp) so the output box never collapses when the
+                            // keyboard pushes the window upward.
+                            TerminalPanel(
+                                modifier = Modifier.fillMaxWidth(),
+                                currentFolder = currentFolderPath,
+                            )
                         }
                     }
                 }
