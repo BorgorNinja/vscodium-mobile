@@ -3,31 +3,23 @@ package dev.vscodium.mobile.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,209 +46,200 @@ import dev.vscodium.mobile.ui.statusbar.StatusBar
 import dev.vscodium.mobile.ui.terminal.TerminalPanel
 import kotlinx.coroutines.launch
 
-private enum class RightPanel { NONE, SETTINGS }
+internal enum class SidePanel { EXPLORER, SETTINGS }
 
-/**
- * Converts a SAF tree URI's last path segment to an absolute path that
- * Termux/bash can cd into.
- *
- * Handles:
- *   primary:Download/Project → /storage/emulated/0/Download/Project
- *   home:myproject           → /data/data/com.termux/files/home/myproject
- */
 private fun safUriToTermuxPath(uri: Uri?): String? {
     val segment = uri?.lastPathSegment ?: return null
     return when {
         segment.startsWith("primary:") ->
-            "/storage/emulated/0/${segment.removePrefix("primary:")}"
+            "/storage/emulated/0/\${segment.removePrefix("primary:")}"
         segment.startsWith("home:") ->
-            "/data/data/com.termux/files/home/${segment.removePrefix("home:")}"
+            "/data/data/com.termux/files/home/\${segment.removePrefix("home:")}"
         else -> null
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen() {
     val context = LocalContext.current
-    val fileRepository = remember(context) { FileRepository(context) }
-    val settingsRepository = remember(context) { SettingsRepository(context) }
+    val fileRepository   = remember(context) { FileRepository(context) }
+    val settingsRepo     = remember(context) { SettingsRepository(context) }
 
-    val fileTreeViewModel: FileTreeViewModel = viewModel(factory = factoryFor { FileTreeViewModel(fileRepository) })
-    val editorViewModel: EditorViewModel = viewModel(factory = factoryFor { EditorViewModel(fileRepository) })
+    val treeVm: FileTreeViewModel =
+        viewModel(factory = factoryFor { FileTreeViewModel(fileRepository) })
+    val editorVm: EditorViewModel =
+        viewModel(factory = factoryFor { EditorViewModel(fileRepository) })
 
-    val settings by settingsRepository.settingsFlow.collectAsState(initial = EditorSettings())
+    val settings by settingsRepo.settingsFlow.collectAsState(initial = EditorSettings())
     val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    var rightPanel by remember { mutableStateOf(RightPanel.NONE) }
+
+    // Side panel state: track which panel is active separately from open/closed
+    // so the content stays rendered during the exit slide animation.
+    var activePanel by remember { mutableStateOf(SidePanel.EXPLORER) }
+    var isPanelOpen by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
 
-    // Derive an absolute path from the currently-open SAF folder so the
-    // terminal can cd there automatically on connect.
-    val currentFolderPath = remember(fileTreeViewModel.rootUri) {
-        safUriToTermuxPath(fileTreeViewModel.rootUri)
-    }
+    val currentFolderPath = remember(treeVm.rootUri) { safUriToTermuxPath(treeVm.rootUri) }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
         if (uri != null) {
-            fileTreeViewModel.openFolder(uri)
-            scope.launch { settingsRepository.setLastFolderUri(uri.toString()) }
+            treeVm.openFolder(uri)
+            scope.launch { settingsRepo.setLastFolderUri(uri.toString()) }
         }
     }
 
-    // Restore the last opened folder, if any.
     LaunchedEffect(settings.lastFolderUri) {
         val saved = settings.lastFolderUri
-        if (saved != null && fileTreeViewModel.rootUri == null) {
-            fileTreeViewModel.openFolder(Uri.parse(saved))
+        if (saved != null && treeVm.rootUri == null) treeVm.openFolder(Uri.parse(saved))
+    }
+
+    fun togglePanel(panel: SidePanel) {
+        if (isPanelOpen && activePanel == panel) {
+            isPanelOpen = false
+        } else {
+            activePanel  = panel
+            isPanelOpen  = true
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet {
-                FileExplorerPanel(
-                    rootName = fileTreeViewModel.rootName,
-                    hasRoot = fileTreeViewModel.rootUri != null,
-                    nodes = fileTreeViewModel.visibleNodes,
-                    onNodeClick = { node ->
-                        if (node.isDirectory) {
-                            fileTreeViewModel.toggle(node)
+    Column(modifier = Modifier.fillMaxSize()) {
+        // ── Title bar (handles status-bar inset) ──────────────────────────
+        VSCTitleBar(
+            folderName    = if (treeVm.rootUri != null) treeVm.rootName else null,
+            activeTab     = editorVm.activeTab,
+            onSave        = { editorVm.saveActiveTab() },
+            onSaveAll     = { editorVm.saveAll() },
+            onOpenFolder  = { folderPicker.launch(null) },
+        )
+
+        // ── Body ──────────────────────────────────────────────────────────
+        Row(modifier = Modifier.weight(1f)) {
+            // Activity bar (always visible)
+            ActivityBar(
+                explorerActive = isPanelOpen && activePanel == SidePanel.EXPLORER,
+                settingsActive = isPanelOpen && activePanel == SidePanel.SETTINGS,
+                terminalActive = showTerminal,
+                onExplorerClick = { togglePanel(SidePanel.EXPLORER) },
+                onSettingsClick = { togglePanel(SidePanel.SETTINGS) },
+                onTerminalClick = { showTerminal = !showTerminal },
+            )
+
+            Box(modifier = Modifier.weight(1f)) {
+                // ── Editor column (always behind the panel) ────────────────
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (editorVm.tabs.isNotEmpty()) {
+                        EditorTabBar(
+                            tabs        = editorVm.tabs,
+                            activeIndex = editorVm.activeIndex,
+                            onSelect    = editorVm::selectTab,
+                            onClose     = editorVm::closeTab,
+                        )
+                        HorizontalDivider(thickness = 0.5.dp)
+                    }
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        val tab = editorVm.activeTab
+                        if (tab != null) {
+                            CodeEditorField(
+                                value           = tab.field.value,
+                                onValueChange   = { editorVm.onContentChanged(tab, it) },
+                                language        = tab.language,
+                                fontSize        = settings.fontSize,
+                                showLineNumbers = settings.showLineNumbers,
+                                wordWrap        = settings.wordWrap,
+                                modifier        = Modifier.fillMaxSize(),
+                            )
                         } else {
-                            editorViewModel.openFile(node.uri, node.name)
-                            scope.launch { drawerState.close() }
-                        }
-                    },
-                    onOpenFolderClick = { folderPicker.launch(null) },
-                    onCreateFile = { parent, name ->
-                        fileTreeViewModel.createFile(parent, name) { uri ->
-                            editorViewModel.openFile(uri, name)
-                            scope.launch { drawerState.close() }
-                        }
-                    },
-                    onCreateFolder = { parent, name -> fileTreeViewModel.createFolder(parent, name) },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-    ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("VSCodium Mobile") },
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Filled.Menu, contentDescription = "Explorer")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { folderPicker.launch(null) }) {
-                            Icon(Icons.Filled.FolderOpen, contentDescription = "Open folder")
-                        }
-                        IconButton(onClick = { editorViewModel.saveActiveTab() }) {
-                            Icon(Icons.Filled.Save, contentDescription = "Save")
-                        }
-                        IconButton(onClick = { showTerminal = !showTerminal }) {
-                            Icon(Icons.Filled.Terminal, contentDescription = "Terminal")
-                        }
-                        IconButton(onClick = {
-                            rightPanel = if (rightPanel == RightPanel.SETTINGS) RightPanel.NONE else RightPanel.SETTINGS
-                        }) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                            EmptyEditorState(onOpenFolderClick = { folderPicker.launch(null) })
                         }
                     }
-                )
-            },
-            bottomBar = {
-                StatusBar(activeTab = editorViewModel.activeTab)
-            }
-        ) { padding ->
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (rightPanel == RightPanel.SETTINGS) {
-                    SettingsScreen(
-                        settings = settings,
-                        onPaletteSelected = { key -> scope.launch { settingsRepository.setPalette(key) } },
-                        onFontSizeChange = { size -> scope.launch { settingsRepository.setFontSize(size) } },
-                        onWordWrapChange = { enabled -> scope.launch { settingsRepository.setWordWrap(enabled) } },
-                        onShowLineNumbersChange = { enabled -> scope.launch { settingsRepository.setShowLineNumbers(enabled) } },
-                    )
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (editorViewModel.tabs.isNotEmpty()) {
-                            EditorTabBar(
-                                tabs = editorViewModel.tabs,
-                                activeIndex = editorViewModel.activeIndex,
-                                onSelect = editorViewModel::selectTab,
-                                onClose = editorViewModel::closeTab,
+
+                    if (showTerminal) {
+                        HorizontalDivider(thickness = 0.5.dp)
+                        TerminalPanel(
+                            modifier      = Modifier.fillMaxWidth(),
+                            currentFolder = currentFolderPath,
+                        )
+                    }
+                }
+
+                // ── Side panel (slides over editor from left) ──────────────
+                AnimatedVisibility(
+                    visible = isPanelOpen,
+                    enter   = slideInHorizontally(initialOffsetX = { -it }),
+                    exit    = slideOutHorizontally(targetOffsetX  = { -it }),
+                ) {
+                    Surface(
+                        modifier        = Modifier.width(280.dp).fillMaxHeight(),
+                        color           = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 8.dp,
+                    ) {
+                        when (activePanel) {
+                            SidePanel.EXPLORER -> FileExplorerPanel(
+                                rootName        = treeVm.rootName,
+                                hasRoot         = treeVm.rootUri != null,
+                                nodes           = treeVm.visibleNodes,
+                                onNodeClick     = { node ->
+                                    if (node.isDirectory) treeVm.toggle(node)
+                                    else {
+                                        editorVm.openFile(node.uri, node.name)
+                                        isPanelOpen = false
+                                    }
+                                },
+                                onOpenFolderClick = { folderPicker.launch(null) },
+                                onCreateFile    = { parent, name ->
+                                    treeVm.createFile(parent, name) { uri ->
+                                        editorVm.openFile(uri, name)
+                                        isPanelOpen = false
+                                    }
+                                },
+                                onCreateFolder  = { parent, name -> treeVm.createFolder(parent, name) },
+                                modifier        = Modifier.fillMaxSize(),
                             )
-                            HorizontalDivider()
-                        }
-
-                        // Editor always fills remaining space above the terminal.
-                        // Using weight(1f) here (not a fraction) means the terminal
-                        // below keeps its intrinsic fixed height, so the output area
-                        // stays visible even when the soft keyboard is open.
-                        Box(modifier = Modifier.weight(1f)) {
-                            val activeTab = editorViewModel.activeTab
-                            if (activeTab != null) {
-                                CodeEditorField(
-                                    value = activeTab.field.value,
-                                    onValueChange = { editorViewModel.onContentChanged(activeTab, it) },
-                                    language = activeTab.language,
-                                    fontSize = settings.fontSize,
-                                    showLineNumbers = settings.showLineNumbers,
-                                    wordWrap = settings.wordWrap,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                EmptyState(onOpenFolderClick = { folderPicker.launch(null) })
-                            }
-                        }
-
-                        if (showTerminal) {
-                            HorizontalDivider()
-                            // No weight — the panel uses its own intrinsic height
-                            // (~300 dp) so the output box never collapses when the
-                            // keyboard pushes the window upward.
-                            TerminalPanel(
-                                modifier = Modifier.fillMaxWidth(),
-                                currentFolder = currentFolderPath,
+                            SidePanel.SETTINGS -> SettingsScreen(
+                                settings              = settings,
+                                onPaletteSelected     = { key   -> scope.launch { settingsRepo.setPalette(key) } },
+                                onFontSizeChange      = { size  -> scope.launch { settingsRepo.setFontSize(size) } },
+                                onWordWrapChange      = { v     -> scope.launch { settingsRepo.setWordWrap(v) } },
+                                onShowLineNumbersChange = { v   -> scope.launch { settingsRepo.setShowLineNumbers(v) } },
                             )
                         }
                     }
                 }
             }
         }
+
+        // ── Status bar ────────────────────────────────────────────────────
+        StatusBar(activeTab = editorVm.activeTab)
     }
 }
 
 @Composable
-private fun EmptyState(onOpenFolderClick: () -> Unit) {
+private fun EmptyEditorState(onOpenFolderClick: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement   = Arrangement.Center,
+        horizontalAlignment   = Alignment.CenterHorizontally,
     ) {
         Text(
-            "Open a folder to start editing",
-            style = MaterialTheme.typography.titleMedium,
+            text  = "VSCodium Mobile",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+            modifier = Modifier.padding(bottom = 32.dp),
+        )
+        Text(
+            text     = "Open a folder to start editing",
+            style    = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(bottom = 16.dp),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            androidx.compose.material3.Button(onClick = onOpenFolderClick) {
-                Text("Open Folder")
-            }
-        }
+        Button(onClick = onOpenFolderClick) { Text("Open Folder") }
     }
 }
 
-/** Small helper to build a [androidx.lifecycle.ViewModelProvider.Factory] from a creation lambda. */
 private inline fun <reified VM : androidx.lifecycle.ViewModel> factoryFor(
-    crossinline create: () -> VM
+    crossinline create: () -> VM,
 ): androidx.lifecycle.ViewModelProvider.Factory =
     object : androidx.lifecycle.ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
