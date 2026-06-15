@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0). Leave empty to auto-increment from the latest release."
+        description: "Release tag (e.g. v0.1.0). Leave empty to auto-increment."
         required: false
         default: ""
       version_name:
@@ -72,7 +72,7 @@ jobs:
             VERSION_CODE="${{ github.run_number }}"
           fi
 
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG"             >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "Resolved version: $TAG (versionName=$VERSION_NAME, versionCode=$VERSION_CODE)"
@@ -87,8 +87,7 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install required SDK platform & build-tools
-        run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -100,48 +99,46 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+          restore-keys: gradle-${{ runner.os }}-
 
-      # ─── Debug build ───────────────────────────────────────────────────────
-      - name: Build debug APK
+      # ── Signing keystore ────────────────────────────────────────────────────
+      # Uses the persistent KEYSTORE_BASE64 secret so every build shares the
+      # same signing key — APKs can update over previous installs without
+      # needing to uninstall first.
+      - name: Set up signing keystore
+        env:
+          KEYSTORE_BASE64:   ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS:         ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD:      ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleDebug --no-daemon --stacktrace \
+          echo "$KEYSTORE_BASE64" | base64 --decode > vscodium-mobile.jks
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$(pwd)/vscodium-mobile.jks" \
+            "$KEYSTORE_PASSWORD" \
+            "$KEY_ALIAS" \
+            "$KEY_PASSWORD" > keystore.properties
+
+      # ── Builds ──────────────────────────────────────────────────────────────
+      - name: Build debug APK (signed)
+        run: |
+          ./gradlew assembleDebug --no-daemon \
             -PversionName=${{ steps.version.outputs.version_name }} \
             -PversionCode=${{ steps.version.outputs.version_code }}
 
-      # ─── Generate a release signing key (ephemeral, for this build) ────────
-      - name: Generate signing keystore
+      - name: Build release APK (signed)
         run: |
-          STORE_PASS=$(openssl rand -base64 24)
-          echo "KEYSTORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
-
-          keytool -genkeypair -v \
-            -keystore vscodium-mobile.jks \
-            -alias vscodiummobile \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
-            -dname "CN=VSCodium Mobile, OU=BorgorNinja, O=BorgorNinja, L=Unknown, ST=Unknown, C=US"
-
-          cat > keystore.properties << EOF
-          storeFile=$(pwd)/vscodium-mobile.jks
-          storePassword=$STORE_PASS
-          keyAlias=vscodiummobile
-          keyPassword=$STORE_PASS
-          EOF
-
-      # ─── Signed release build ───────────────────────────────────────────────
-      - name: Build signed release APK
-        run: |
-          ./gradlew assembleRelease --no-daemon --stacktrace \
+          ./gradlew assembleRelease --no-daemon \
             -PversionName=${{ steps.version.outputs.version_name }} \
             -PversionCode=${{ steps.version.outputs.version_code }}
 
       - name: Rename APKs for release
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk out/vscodium-mobile-${{ steps.version.outputs.version_name }}-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk out/vscodium-mobile-${{ steps.version.outputs.version_name }}-release-signed.apk
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            out/vscodium-mobile-${{ steps.version.outputs.version_name }}-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk \
+            out/vscodium-mobile-${{ steps.version.outputs.version_name }}-release.apk
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -149,20 +146,11 @@ jobs:
           name: vscodium-mobile-debug
           path: out/*-debug.apk
 
-      - name: Upload signed release APK artifact
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vscodium-mobile-release-signed
-          path: out/*-release-signed.apk
-
-      - name: Upload signing keystore (keep this safe for future updates!)
-        uses: actions/upload-artifact@v4
-        with:
-          name: signing-keystore-${{ steps.version.outputs.version_name }}
-          path: |
-            vscodium-mobile.jks
-            keystore.properties
-          retention-days: 90
+          name: vscodium-mobile-release
+          path: out/*-release.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -172,14 +160,10 @@ jobs:
           body: |
             Automated build of VSCodium Mobile (versionName ${{ steps.version.outputs.version_name }}, versionCode ${{ steps.version.outputs.version_code }}).
 
-            - `*-debug.apk` — unsigned debug build (debuggable, no minification).
-            - `*-release-signed.apk` — minified, R8-shrunk release build signed
-              with a freshly generated key for this build. The keystore used to
-              sign this build is uploaded as the `signing-keystore-${{ steps.version.outputs.version_name }}`
-              workflow artifact — download and keep it safe if you plan to publish
-              future updates that need to share the same signing key.
-          files: |
-            out/*-debug.apk
-            out/*-release-signed.apk
+            - `*-debug.apk` — debuggable build, signed with the persistent repo key.
+            - `*-release.apk` — minified R8 release build, same signing key.
+
+            Both APKs share the same signing key — install either one and future releases will update over it without needing to uninstall.
+          files: out/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
