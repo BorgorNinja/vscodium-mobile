@@ -28,8 +28,7 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install required SDK platform & build-tools
-        run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -41,8 +40,25 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+          restore-keys: gradle-${{ runner.os }}-
+
+      # ── Signing ─────────────────────────────────────────────────────────────
+      # Sign debug builds with the same persistent key as release so installs
+      # can be updated without uninstalling.
+      - name: Set up signing keystore
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64:   ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS:         ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD:      ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > vscodium-mobile.jks
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$(pwd)/vscodium-mobile.jks" \
+            "$KEYSTORE_PASSWORD" \
+            "$KEY_ALIAS" \
+            "$KEY_PASSWORD" > keystore.properties
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
