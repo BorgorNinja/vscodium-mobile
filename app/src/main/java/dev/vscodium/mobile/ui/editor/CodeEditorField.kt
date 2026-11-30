@@ -14,7 +14,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +25,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -68,6 +64,7 @@ fun CodeEditorField(
     val verticalScrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val highlighter = remember(language, colors) { HighlightTransformation(language, colors) }
 
     val textStyle = TextStyle(
         color = colors.foreground,
@@ -112,12 +109,7 @@ fun CodeEditorField(
                 onValueChange = onValueChange,
                 textStyle = textStyle,
                 cursorBrush = SolidColor(colors.foreground),
-                visualTransformation = { text ->
-                    TransformedText(
-                        highlight(text.text, language, colors),
-                        OffsetMapping.Identity
-                    )
-                },
+                visualTransformation = highlighter,
                 onTextLayout = { textLayout = it },
                 modifier = fieldModifier,
             )
@@ -127,10 +119,13 @@ fun CodeEditorField(
 
 /**
  * Renders one number per *visual* row reported by [layout], but only prints
- * the logical line number on the row where that line actually starts. Rows
- * that exist only because a long line wrapped (word wrap on) are given a
- * blank label and the same height as their neighbours, so the gutter stays
- * pixel-aligned with the text field no matter how the text reflows.
+ * the logical line number on the row where that line actually starts; rows
+ * that exist only because a long line wrapped get a blank label.
+ *
+ * Every row of the text field has the same fixed line height, so the whole
+ * gutter can be a single multi-line [Text] (instead of one composable per
+ * row, which gets slow on big files) and still stay aligned with the field.
+ * The gutter width grows with the number of digits needed.
  */
 @Composable
 private fun LineNumberGutter(
@@ -139,49 +134,48 @@ private fun LineNumberGutter(
     fontSize: Int,
     colors: SyntaxColors,
 ) {
+    val labels = remember(layout, text) { gutterLabels(text, layout) }
+    val digits = maxOf(2, labels.maxDigits)
     val density = LocalDensity.current
-    val lineHeightSp = (fontSize * 1.5f).sp
+    val width = with(density) { (digits * fontSize * 0.62f).sp.toDp() } + 14.dp
 
-    Column(modifier = Modifier.width(48.dp).padding(top = 8.dp, end = 4.dp)) {
-        if (layout == null || layout.lineCount == 0) {
-            // Fallback for the first composition, before the text field has
-            // produced a layout: one row per logical line.
-            val lineCount = text.count { it == '\n' } + 1
-            for (line in 1..lineCount) {
-                Text(
-                    text = line.toString(),
-                    color = colors.gutterText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = fontSize.sp,
-                    lineHeight = lineHeightSp,
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            return
+    Text(
+        text = labels.text,
+        color = colors.gutterText,
+        fontFamily = FontFamily.Monospace,
+        fontSize = fontSize.sp,
+        lineHeight = (fontSize * 1.5f).sp,
+        textAlign = TextAlign.End,
+        softWrap = false,
+        modifier = Modifier.width(width).padding(top = 8.dp, end = 4.dp),
+    )
+}
+
+private class GutterLabels(val text: String, val maxDigits: Int)
+
+private fun gutterLabels(text: String, layout: TextLayoutResult?): GutterLabels {
+    val sb = StringBuilder()
+    var logicalLine = 1
+    if (layout == null || layout.lineCount == 0) {
+        // First composition, before the text field has produced a layout:
+        // one row per logical line.
+        val lineCount = text.count { it == '\n' } + 1
+        for (n in 1..lineCount) {
+            if (n > 1) sb.append('\n')
+            sb.append(n)
         }
+        return GutterLabels(sb.toString(), lineCount.toString().length)
+    }
 
-        var logicalLine = 1
-        for (visualLine in 0 until layout.lineCount) {
-            val start = layout.getLineStart(visualLine)
-            val isLogicalStart = start == 0 || text.getOrNull(start - 1) == '\n'
-            val rowHeight = with(density) {
-                (layout.getLineBottom(visualLine) - layout.getLineTop(visualLine)).toDp()
-            }
-
-            Text(
-                text = if (isLogicalStart) logicalLine.toString() else "",
-                color = colors.gutterText,
-                fontFamily = FontFamily.Monospace,
-                fontSize = fontSize.sp,
-                lineHeight = lineHeightSp,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.fillMaxWidth().height(rowHeight),
-            )
-
-            if (isLogicalStart) logicalLine++
+    val laidOut = layout.layoutInput.text.text
+    for (visualLine in 0 until layout.lineCount) {
+        if (visualLine > 0) sb.append('\n')
+        val start = layout.getLineStart(visualLine)
+        val isLogicalStart = start == 0 || laidOut.getOrNull(start - 1) == '\n'
+        if (isLogicalStart) {
+            sb.append(logicalLine)
+            logicalLine++
         }
     }
+    return GutterLabels(sb.toString(), (logicalLine - 1).toString().length)
 }
