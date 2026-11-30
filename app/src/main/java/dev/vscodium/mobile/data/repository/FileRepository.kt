@@ -3,12 +3,16 @@ package dev.vscodium.mobile.data.repository
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import dev.vscodium.mobile.data.model.FileEncoding
 import dev.vscodium.mobile.data.model.FileNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+
+/** A decoded text file; [text] always uses "\n" line breaks (see [FileEncoding.crlf]). */
+data class LoadedFile(val text: String, val encoding: FileEncoding, val lastModified: Long)
 
 /**
  * Reads and writes files via the Storage Access Framework so the app can
@@ -33,18 +37,55 @@ class FileRepository(private val context: Context) {
             }
     }
 
-    /** Reads the full text content of a file. */
-    suspend fun readFile(uri: Uri): String = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            BufferedReader(InputStreamReader(input)).readText()
-        } ?: ""
+    /**
+     * Reads and decodes a text file. Throws [FileTooLargeException] for files over
+     * [MAX_EDITABLE_BYTES], [BinaryFileException] for binary data, and an
+     * [IOException]/[SecurityException] if the file can't be opened.
+     */
+    suspend fun loadFile(uri: Uri): LoadedFile = withContext(Dispatchers.IO) {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { readLimited(it) }
+            ?: throw IOException("Couldn't open the file")
+        TextCodec.decode(bytes).let { LoadedFile(it.text, it.encoding, queryLastModified(uri)) }
     }
 
-    /** Overwrites the full content of a file. */
-    suspend fun writeFile(uri: Uri, content: String) = withContext(Dispatchers.IO) {
-        context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-            OutputStreamWriter(output).use { it.write(content) }
+    /**
+     * Writes [text] back using [encoding]. The text is encoded in memory first, so
+     * a character the charset can't hold fails *before* the file is truncated.
+     * Returns the file's new last-modified time (0 if the provider doesn't report one).
+     */
+    suspend fun saveFile(uri: Uri, text: String, encoding: FileEncoding): Long = withContext(Dispatchers.IO) {
+        val bytes = TextCodec.encode(text, encoding)
+        val out = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("Couldn't open the file for writing")
+        out.use {
+            it.write(bytes)
+            it.flush()
         }
+        queryLastModified(uri)
+    }
+
+    /** Last-modified time of a document, or 0 if unknown/unsupported. */
+    suspend fun lastModified(uri: Uri): Long = withContext(Dispatchers.IO) { queryLastModified(uri) }
+
+    private fun queryLastModified(uri: Uri): Long =
+        try {
+            DocumentFile.fromSingleUri(context, uri)?.lastModified() ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+
+    private fun readLimited(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > MAX_EDITABLE_BYTES) throw FileTooLargeException(MAX_EDITABLE_BYTES)
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
     }
 
     /**

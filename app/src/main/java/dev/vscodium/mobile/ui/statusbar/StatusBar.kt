@@ -60,8 +60,8 @@ fun StatusBar(activeTab: EditorTab?) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Ln $line, Col $col", color = Color.White, fontSize = 12.sp)
-                Text("UTF-8", color = Color.White, fontSize = 12.sp)
-                Text("LF", color = Color.White, fontSize = 12.sp)
+                Text(activeTab.encoding.charsetLabel, color = Color.White, fontSize = 12.sp)
+                Text(activeTab.encoding.lineEndingLabel, color = Color.White, fontSize = 12.sp)
                 Text(languageLabel(activeTab.language), color = Color.White, fontSize = 12.sp)
             }
         }

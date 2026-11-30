@@ -15,11 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,9 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.vscodium.mobile.data.model.EditorSettings
 import dev.vscodium.mobile.data.repository.FileRepository
+import dev.vscodium.mobile.data.repository.SessionStore
 import dev.vscodium.mobile.data.repository.SettingsRepository
 import dev.vscodium.mobile.ui.editor.CodeEditorField
 import dev.vscodium.mobile.ui.editor.EditorViewModel
@@ -44,6 +51,7 @@ import dev.vscodium.mobile.ui.navigation.EditorTabBar
 import dev.vscodium.mobile.ui.settings.SettingsScreen
 import dev.vscodium.mobile.ui.statusbar.StatusBar
 import dev.vscodium.mobile.ui.terminal.TerminalPanel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class SidePanel { EXPLORER, SETTINGS }
@@ -52,9 +60,9 @@ private fun safUriToTermuxPath(uri: Uri?): String? {
     val segment = uri?.lastPathSegment ?: return null
     return when {
         segment.startsWith("primary:") ->
-            "/storage/emulated/0/\${segment.removePrefix("primary:")}"
+            "/storage/emulated/0/${segment.removePrefix("primary:")}"
         segment.startsWith("home:") ->
-            "/data/data/com.termux/files/home/\${segment.removePrefix("home:")}"
+            "/data/data/com.termux/files/home/${segment.removePrefix("home:")}"
         else -> null
     }
 }
@@ -62,13 +70,14 @@ private fun safUriToTermuxPath(uri: Uri?): String? {
 @Composable
 fun MainScreen() {
     val context = LocalContext.current
-    val fileRepository   = remember(context) { FileRepository(context) }
+    val fileRepository   = remember(context) { FileRepository(context.applicationContext) }
+    val sessionStore     = remember(context) { SessionStore(context) }
     val settingsRepo     = remember(context) { SettingsRepository(context) }
 
     val treeVm: FileTreeViewModel =
         viewModel(factory = factoryFor { FileTreeViewModel(fileRepository) })
     val editorVm: EditorViewModel =
-        viewModel(factory = factoryFor { EditorViewModel(fileRepository) })
+        viewModel(factory = factoryFor { EditorViewModel(fileRepository, sessionStore) })
 
     val settings by settingsRepo.settingsFlow.collectAsState(initial = EditorSettings())
     val scope = rememberCoroutineScope()
@@ -80,6 +89,61 @@ fun MainScreen() {
     var showTerminal by remember { mutableStateOf(false) }
 
     val currentFolderPath = remember(treeVm.rootUri) { safUriToTermuxPath(treeVm.rootUri) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(editorVm) {
+        editorVm.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // Files can change underneath us (e.g. edited from the terminal): re-check when the app comes
+    // back, and while the terminal is open. Also save the session whenever we go to the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { editorVm.checkExternalChanges() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { editorVm.flushSession() }
+    LaunchedEffect(showTerminal) {
+        while (showTerminal) {
+            delay(2_000)
+            editorVm.checkExternalChanges()
+        }
+    }
+
+    editorVm.pendingClose?.let { tab ->
+        AlertDialog(
+            onDismissRequest = editorVm::dismissPendingClose,
+            title = { Text("Save changes?") },
+            text = { Text("\"${tab.name}\" has unsaved changes.") },
+            confirmButton = {
+                TextButton(onClick = { editorVm.resolvePendingClose(save = true) }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { editorVm.resolvePendingClose(save = false) }) { Text("Discard") }
+                    TextButton(onClick = editorVm::dismissPendingClose) { Text("Cancel") }
+                }
+            },
+        )
+    }
+
+    editorVm.conflictTab?.let { tab ->
+        AlertDialog(
+            onDismissRequest = editorVm::dismissConflict,
+            title = { Text("File changed on disk") },
+            text = {
+                Text(
+                    "\"${tab.name}\" was modified outside the editor (for example from the terminal). " +
+                        "Overwrite replaces it with your version; Reload discards your edits and loads the file."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = editorVm::resolveConflictOverwrite) { Text("Overwrite") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = editorVm::resolveConflictReload) { Text("Reload") }
+                    TextButton(onClick = editorVm::dismissConflict) { Text("Cancel") }
+                }
+            },
+        )
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -164,6 +228,11 @@ fun MainScreen() {
                         )
                     }
                 }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier  = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                )
 
                 // ── Side panel (slides over editor from left) ──────────────
                 AnimatedVisibility(
