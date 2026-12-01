@@ -235,11 +235,7 @@ fun MainScreen() {
                 )
 
                 // ── Side panel (slides over editor from left) ──────────────
-                AnimatedVisibility(
-                    visible = isPanelOpen,
-                    enter   = slideInHorizontally(initialOffsetX = { -it }),
-                    exit    = slideOutHorizontally(targetOffsetX  = { -it }),
-                ) {
+                SidePanelOverlay(visible = isPanelOpen) {
                     Surface(
                         modifier        = Modifier.width(280.dp).fillMaxHeight(),
                         color           = MaterialTheme.colorScheme.surface,
@@ -282,6 +278,22 @@ fun MainScreen() {
 
         // ── Status bar ────────────────────────────────────────────────────
         StatusBar(activeTab = editorVm.activeTab)
+    }
+}
+
+/**
+ * Slides [content] in from the left. This lives in its own function because calling
+ * AnimatedVisibility directly inside the nested Row/Box above resolves to
+ * RowScope.AnimatedVisibility, which Compose forbids from a nested scope (compile error).
+ */
+@Composable
+private fun SidePanelOverlay(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter   = slideInHorizontally(initialOffsetX = { -it }),
+        exit    = slideOutHorizontally(targetOffsetX  = { -it }),
+    ) {
+        content()
     }
 }
 
