@@ -156,6 +156,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
+          # Tag the commit that was actually built, and mark manual builds of non-main branches as pre-releases.
+          target_commitish: ${{ github.event.workflow_run.head_sha || github.sha }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
           name: VSCodium Mobile ${{ steps.version.outputs.tag }}
           body: |
             Automated build of VSCodium Mobile (versionName ${{ steps.version.outputs.version_name }}, versionCode ${{ steps.version.outputs.version_code }}).
