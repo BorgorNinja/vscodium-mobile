@@ -64,7 +64,16 @@ jobs:
             "$KEY_PASSWORD" > keystore.properties
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      # Surface compiler errors as annotations so they show on the run summary page.
+      - name: Annotate build errors
+        if: failure()
+        run: |
+          grep -E "^e: |What went wrong|error:" -A2 build.log | head -40 \
+            | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::${line}"; done || true
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
