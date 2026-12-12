@@ -2,6 +2,7 @@ package dev.vscodium.mobile.data.repository
 
 import android.content.Context
 import android.net.Uri
+import java.io.File
 import androidx.documentfile.provider.DocumentFile
 import dev.vscodium.mobile.data.model.FileNode
 import kotlinx.coroutines.Dispatchers
@@ -17,9 +18,18 @@ import java.io.OutputStreamWriter
  */
 class FileRepository(private val context: Context) {
 
+    /**
+     * Resolves a folder URI. SAF tree URIs (content://) go through the provider;
+     * file:// URIs point at app-private storage (e.g. cloned repos) and use the
+     * raw file API.
+     */
+    private fun docFor(uri: Uri): DocumentFile? =
+        if (uri.scheme == "file") uri.path?.let { DocumentFile.fromFile(File(it)) }
+        else DocumentFile.fromTreeUri(context, uri)
+
     /** Lists immediate children of [parentUri], directories first, alphabetically. */
     suspend fun listChildren(parentUri: Uri, depth: Int): List<FileNode> = withContext(Dispatchers.IO) {
-        val dir = DocumentFile.fromTreeUri(context, parentUri) ?: return@withContext emptyList()
+        val dir = docFor(parentUri) ?: return@withContext emptyList()
         dir.listFiles()
             .filter { it.name != null }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name?.lowercase() }))
@@ -53,7 +63,7 @@ class FileRepository(private val context: Context) {
      * (e.g. a file with that name already exists).
      */
     suspend fun createFile(parentUri: Uri, name: String): Uri? = withContext(Dispatchers.IO) {
-        val parent = DocumentFile.fromTreeUri(context, parentUri) ?: return@withContext null
+        val parent = docFor(parentUri) ?: return@withContext null
         if (parent.findFile(name) != null) return@withContext null
         // "application/octet-stream" avoids document providers rewriting or
         // appending an extension to [name] based on a guessed MIME type.
@@ -66,13 +76,14 @@ class FileRepository(private val context: Context) {
      * that name already exists.
      */
     suspend fun createDirectory(parentUri: Uri, name: String): Uri? = withContext(Dispatchers.IO) {
-        val parent = DocumentFile.fromTreeUri(context, parentUri) ?: return@withContext null
+        val parent = docFor(parentUri) ?: return@withContext null
         if (parent.findFile(name) != null) return@withContext null
         parent.createDirectory(name)?.uri
     }
 
     /** Persists read/write access to a tree the user picked via OpenDocumentTree. */
     fun takePersistablePermission(uri: Uri) {
+        if (uri.scheme != "content") return // file:// roots need no grant
         context.contentResolver.takePersistableUriPermission(
             uri,
             android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -81,5 +92,5 @@ class FileRepository(private val context: Context) {
     }
 
     fun displayNameForTree(uri: Uri): String =
-        DocumentFile.fromTreeUri(context, uri)?.name ?: uri.lastPathSegment ?: "Project"
+        docFor(uri)?.name ?: uri.lastPathSegment ?: "Project"
 }
