@@ -5,9 +5,13 @@ on:
     branches: [ "main" ]
     paths-ignore:
       - "**.md"
+      - "build-logs/**"
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-debug:
@@ -66,7 +70,10 @@ jobs:
             "$KEY_PASSWORD" > keystore.properties
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -74,3 +81,19 @@ jobs:
           name: vscodium-mobile-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # Commit the Gradle log to build-logs/ so it can be read without the
+      # Actions log UI. Runs on success and failure.
+      - name: Save build log to repository
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          mkdir -p build-logs
+          LOG="build-logs/run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.log"
+          if [ -f build.log ]; then cp build.log "$LOG"; else echo "No build.log produced" > "$LOG"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build-logs
+          git commit -m "ci: build log for run ${GITHUB_RUN_NUMBER} (${GITHUB_SHA:0:7})" || exit 0
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
