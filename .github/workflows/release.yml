@@ -129,10 +129,12 @@ jobs:
             -PversionCode=${{ steps.version.outputs.version_code }}
 
       - name: Build release APK (signed)
+        shell: bash
         run: |
-          ./gradlew assembleRelease --no-daemon \
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace \
             -PversionName=${{ steps.version.outputs.version_name }} \
-            -PversionCode=${{ steps.version.outputs.version_code }}
+            -PversionCode=${{ steps.version.outputs.version_code }} 2>&1 | tee build-release.log
 
       - name: Rename APKs for release
         run: |
@@ -169,3 +171,24 @@ jobs:
           files: out/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Save the Gradle output to build-logs/ so failures can be read in the repo.
+      - name: Save release build log to repository
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          cp build-release.log /tmp/build-release.log 2>/dev/null || echo "No build-release.log produced" > /tmp/build-release.log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          NAME="release-run-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}.log"
+          for i in 1 2 3; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git checkout -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}"
+            mkdir -p build-logs
+            cp /tmp/build-release.log "build-logs/${NAME}"
+            git add build-logs
+            git commit -m "ci: release build log for run ${GITHUB_RUN_NUMBER}" || exit 0
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
