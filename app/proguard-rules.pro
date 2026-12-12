@@ -16,3 +16,7 @@
 -dontwarn org.ietf.jgss.**
 -dontwarn org.joda.time.**
 -dontwarn org.slf4j.**
+
+# R8 crashes optimizing JGit's SystemReader (IndexOutOfBoundsException). Keep JGit unshrunk.
+-keep class org.eclipse.jgit.** { *; }
+-dontwarn org.eclipse.jgit.**
