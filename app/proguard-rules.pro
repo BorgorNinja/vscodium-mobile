@@ -7,3 +7,12 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 -keep class com.google.crypto.tink.** { *; }
+
+# Optional runtime dependencies referenced by JGit / Tink that are absent on Android.
+-dontwarn com.google.api.client.**
+-dontwarn java.lang.ProcessHandle
+-dontwarn java.lang.management.**
+-dontwarn javax.management.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.joda.time.**
+-dontwarn org.slf4j.**
