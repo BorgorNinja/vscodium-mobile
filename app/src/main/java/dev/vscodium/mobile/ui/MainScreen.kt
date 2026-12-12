@@ -51,6 +51,16 @@ import dev.vscodium.mobile.ui.settings.SettingsScreen
 import dev.vscodium.mobile.ui.statusbar.StatusBar
 import dev.vscodium.mobile.ui.terminal.TerminalPanel
 import kotlinx.coroutines.launch
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Color
+import dev.vscodium.mobile.ui.settings.AppUpdateSection
 
 internal enum class SidePanel { EXPLORER, GIT, SETTINGS }
 
@@ -148,7 +158,9 @@ fun MainScreen() {
                 onTerminalClick = { showTerminal = !showTerminal },
             )
 
-            Box(modifier = Modifier.weight(1f)) {
+            BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                // Narrow (portrait) screens: the side panel overlays the editor instead of squeezing it.
+                val compact = maxWidth < 600.dp
                 // ── Editor column (always behind the panel) ────────────────
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (editorVm.tabs.isNotEmpty()) {
@@ -188,9 +200,13 @@ fun MainScreen() {
                 }
 
                 // ── Side panel (slides over editor from left) ──────────────
-                SidePanelHost(visible = isPanelOpen) {
+                SidePanelHost(
+                    visible = isPanelOpen,
+                    compact = compact,
+                    onDismiss = { isPanelOpen = false },
+                ) {
                     Surface(
-                        modifier        = Modifier.width(280.dp).fillMaxHeight(),
+                        modifier        = (if (compact) Modifier.fillMaxWidth(0.88f).widthIn(max = 360.dp) else Modifier.width(280.dp)).fillMaxHeight(),
                         color           = MaterialTheme.colorScheme.surface,
                         shadowElevation = 8.dp,
                     ) {
@@ -217,7 +233,8 @@ fun MainScreen() {
                                 modifier        = Modifier.fillMaxSize(),
                             )
                             SidePanel.GIT -> GitPanel(vm = gitVm, modifier = Modifier.fillMaxSize())
-                            SidePanel.SETTINGS -> Column {
+                            SidePanel.SETTINGS -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                                AppUpdateSection(tokenStore = tokenStore)
                                 GitHubSettingsSection(
                                     tokenStore = tokenStore,
                                     authRepo = remember(tokenStore) { GitHubAuthRepository(tokenStore) },
@@ -272,12 +289,29 @@ private inline fun <reified VM : androidx.lifecycle.ViewModel> factoryFor(
     }
 
 @Composable
-private fun SidePanelHost(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = visible,
-        enter   = slideInHorizontally(initialOffsetX = { -it }),
-        exit    = slideOutHorizontally(targetOffsetX  = { -it }),
-    ) {
-        content()
+private fun SidePanelHost(
+    visible: Boolean,
+    compact: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (compact) {
+            AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.4f))
+                        .clickable(onClick = onDismiss),
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter   = slideInHorizontally(initialOffsetX = { -it }),
+            exit    = slideOutHorizontally(targetOffsetX  = { -it }),
+        ) {
+            content()
+        }
     }
 }
