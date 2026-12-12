@@ -46,9 +46,11 @@ jobs:
             TAG="$INPUT_TAG"
             VERSION_NAME="$INPUT_VERSION_NAME"
           else
+            # Highest semver tag across ALL releases (releases/latest skips pre-releases,
+            # which caused every run to re-target the same version).
             LATEST_TAG=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-              | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('tag_name',''))")
+              "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" \
+              | python3 -c "import json,sys; tags=[r['tag_name'] for r in json.load(sys.stdin) if not r.get('draft')]; tags=[t for t in tags if t.lstrip('v').replace('.','').isdigit() and t.lstrip('v').count('.')==2]; print(max(tags, key=lambda t: tuple(int(x) for x in t.lstrip('v').split('.'))) if tags else '')")
 
             if [ -z "$LATEST_TAG" ]; then
               LATEST_TAG="v0.1.0"
@@ -170,6 +172,8 @@ jobs:
 
             Both APKs share the same signing key — install either one and future releases will update over it without needing to uninstall.
           files: out/*.apk
+          prerelease: false
+          make_latest: "true"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
