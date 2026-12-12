@@ -46,13 +46,16 @@ jobs:
       # Sign debug builds with the same persistent key as release so installs
       # can be updated without uninstalling.
       - name: Set up signing keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_BASE64:   ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS:         ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD:      ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 not set; skipping keystore setup."
+            exit 0
+          fi
           echo "$KEYSTORE_BASE64" | base64 --decode > vscodium-mobile.jks
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$(pwd)/vscodium-mobile.jks" \
