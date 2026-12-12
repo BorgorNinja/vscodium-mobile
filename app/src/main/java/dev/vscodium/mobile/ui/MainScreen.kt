@@ -58,9 +58,9 @@ private fun safUriToTermuxPath(uri: Uri?): String? {
     val segment = uri?.lastPathSegment ?: return null
     return when {
         segment.startsWith("primary:") ->
-            "/storage/emulated/0/\${segment.removePrefix("primary:")}"
+            "/storage/emulated/0/" + segment.removePrefix("primary:")
         segment.startsWith("home:") ->
-            "/data/data/com.termux/files/home/\${segment.removePrefix("home:")}"
+            "/data/data/com.termux/files/home/" + segment.removePrefix("home:")
         else -> null
     }
 }
@@ -177,11 +177,7 @@ fun MainScreen() {
                 }
 
                 // ── Side panel (slides over editor from left) ──────────────
-                AnimatedVisibility(
-                    visible = isPanelOpen,
-                    enter   = slideInHorizontally(initialOffsetX = { -it }),
-                    exit    = slideOutHorizontally(targetOffsetX  = { -it }),
-                ) {
+                SidePanelHost(visible = isPanelOpen) {
                     Surface(
                         modifier        = Modifier.width(280.dp).fillMaxHeight(),
                         color           = MaterialTheme.colorScheme.surface,
@@ -263,3 +259,14 @@ private inline fun <reified VM : androidx.lifecycle.ViewModel> factoryFor(
         @Suppress("UNCHECKED_CAST")
         override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = create() as T
     }
+
+@Composable
+private fun SidePanelHost(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter   = slideInHorizontally(initialOffsetX = { -it }),
+        exit    = slideOutHorizontally(targetOffsetX  = { -it }),
+    ) {
+        content()
+    }
+}
