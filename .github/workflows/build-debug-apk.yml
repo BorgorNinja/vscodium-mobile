@@ -88,12 +88,19 @@ jobs:
         if: ${{ always() }}
         shell: bash
         run: |
-          mkdir -p build-logs
-          LOG="build-logs/run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.log"
-          if [ -f build.log ]; then cp build.log "$LOG"; else echo "No build.log produced" > "$LOG"; fi
+          set -u
+          cp build.log /tmp/build.log 2>/dev/null || echo "No build.log produced" > /tmp/build.log
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add build-logs
-          git commit -m "ci: build log for run ${GITHUB_RUN_NUMBER} (${GITHUB_SHA:0:7})" || exit 0
-          git pull --rebase origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          NAME="run-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}.log"
+          for i in 1 2 3; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git checkout -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}"
+            mkdir -p build-logs
+            cp /tmp/build.log "build-logs/${NAME}"
+            git add build-logs
+            git commit -m "ci: build log for run ${GITHUB_RUN_NUMBER} attempt ${GITHUB_RUN_ATTEMPT} (${GITHUB_SHA:0:7})" || exit 0
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then exit 0; fi
+            echo "push rejected; retrying ($i)"; sleep 5
+          done
+          exit 1
