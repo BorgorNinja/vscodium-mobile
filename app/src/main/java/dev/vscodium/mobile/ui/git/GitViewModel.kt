@@ -34,6 +34,8 @@ class GitViewModel(
     var message by mutableStateOf<String?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var diffText by mutableStateOf<String?>(null); private set
+    /** Set after a successful clone; the UI observes this to open the folder in the explorer. */
+    var lastCloned by mutableStateOf<File?>(null); private set
 
     init { refreshRepos() }
 
@@ -67,6 +69,7 @@ class GitViewModel(
             status = git.status(target)
             branches = git.branches(target)
             log = git.log(target, 30)
+            lastCloned = target
         }
     }
 
