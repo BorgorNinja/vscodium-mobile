@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 internal enum class SidePanel { EXPLORER, GIT, SETTINGS }
 
 private fun safUriToTermuxPath(uri: Uri?): String? {
+    if (uri?.scheme == "file") return uri.path
     val segment = uri?.lastPathSegment ?: return null
     return when {
         segment.startsWith("primary:") ->
@@ -97,6 +98,16 @@ fun MainScreen() {
             treeVm.openFolder(uri)
             scope.launch { settingsRepo.setLastFolderUri(uri.toString()) }
         }
+    }
+
+    // Open a freshly cloned repo in the explorer and remember it as the last folder.
+    LaunchedEffect(gitVm.lastCloned) {
+        val dir = gitVm.lastCloned ?: return@LaunchedEffect
+        val uri = Uri.fromFile(dir)
+        treeVm.openFolder(uri)
+        settingsRepo.setLastFolderUri(uri.toString())
+        activePanel = SidePanel.EXPLORER
+        isPanelOpen = true
     }
 
     LaunchedEffect(settings.lastFolderUri) {
