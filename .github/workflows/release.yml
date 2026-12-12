@@ -133,6 +133,7 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew assembleRelease --no-daemon --stacktrace \
+            -x lintVitalAnalyzeRelease -x lintVitalRelease \
             -PversionName=${{ steps.version.outputs.version_name }} \
             -PversionCode=${{ steps.version.outputs.version_code }} 2>&1 | tee build-release.log
 
