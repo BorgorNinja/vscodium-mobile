@@ -125,4 +125,6 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.coroutines.android)
     implementation(libs.documentfile)
+    implementation(libs.security.crypto)
+    implementation(libs.jgit)
 }

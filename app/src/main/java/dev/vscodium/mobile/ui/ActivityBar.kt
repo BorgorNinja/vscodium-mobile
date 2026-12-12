@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
@@ -41,6 +42,8 @@ fun ActivityBar(
     onExplorerClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onTerminalClick: () -> Unit,
+    gitActive      : Boolean = false,
+    onGitClick     : () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -69,6 +72,12 @@ fun ActivityBar(
 
         // Bottom: environment / settings
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ActivityIcon(
+                icon    = Icons.Filled.Share,
+                label   = "Source Control",
+                active  = gitActive,
+                onClick = onGitClick,
+            )
             ActivityIcon(
                 icon    = Icons.Filled.Terminal,
                 label   = "Terminal",
