@@ -11,6 +11,9 @@
          app's UID must be in the "inet" group to create sockets at all. -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- Required to install downloaded app updates from the Settings panel -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+
     <!-- Required to launch and pipe I/O to a Termux shell via RUN_COMMAND -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
 
@@ -44,6 +47,17 @@
                 <data android:mimeType="text/*"/>
             </intent-filter>
         </activity>
+
+        <!-- Shares the downloaded update APK with the system package installer -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 </manifest>
