@@ -37,6 +37,12 @@ import dev.vscodium.mobile.data.model.EditorSettings
 import dev.vscodium.mobile.data.repository.FileRepository
 import dev.vscodium.mobile.data.repository.SettingsRepository
 import dev.vscodium.mobile.ui.editor.CodeEditorField
+import dev.vscodium.mobile.ui.git.GitPanel
+import dev.vscodium.mobile.ui.git.GitViewModel
+import dev.vscodium.mobile.data.git.GitService
+import dev.vscodium.mobile.data.github.GitHubTokenStore
+import dev.vscodium.mobile.data.github.GitHubAuthRepository
+import dev.vscodium.mobile.ui.settings.GitHubSettingsSection
 import dev.vscodium.mobile.ui.editor.EditorViewModel
 import dev.vscodium.mobile.ui.explorer.FileExplorerPanel
 import dev.vscodium.mobile.ui.explorer.FileTreeViewModel
@@ -46,7 +52,7 @@ import dev.vscodium.mobile.ui.statusbar.StatusBar
 import dev.vscodium.mobile.ui.terminal.TerminalPanel
 import kotlinx.coroutines.launch
 
-internal enum class SidePanel { EXPLORER, SETTINGS }
+internal enum class SidePanel { EXPLORER, GIT, SETTINGS }
 
 private fun safUriToTermuxPath(uri: Uri?): String? {
     val segment = uri?.lastPathSegment ?: return null
@@ -69,6 +75,9 @@ fun MainScreen() {
         viewModel(factory = factoryFor { FileTreeViewModel(fileRepository) })
     val editorVm: EditorViewModel =
         viewModel(factory = factoryFor { EditorViewModel(fileRepository) })
+    val tokenStore = remember(context) { GitHubTokenStore(context) }
+    val gitVm: GitViewModel =
+        viewModel(factory = factoryFor { GitViewModel(context.applicationContext, GitService(), tokenStore) })
 
     val settings by settingsRepo.settingsFlow.collectAsState(initial = EditorSettings())
     val scope = rememberCoroutineScope()
@@ -121,6 +130,8 @@ fun MainScreen() {
                 explorerActive = isPanelOpen && activePanel == SidePanel.EXPLORER,
                 settingsActive = isPanelOpen && activePanel == SidePanel.SETTINGS,
                 terminalActive = showTerminal,
+                gitActive      = isPanelOpen && activePanel == SidePanel.GIT,
+                onGitClick     = { togglePanel(SidePanel.GIT) },
                 onExplorerClick = { togglePanel(SidePanel.EXPLORER) },
                 onSettingsClick = { togglePanel(SidePanel.SETTINGS) },
                 onTerminalClick = { showTerminal = !showTerminal },
@@ -198,13 +209,20 @@ fun MainScreen() {
                                 onCreateFolder  = { parent, name -> treeVm.createFolder(parent, name) },
                                 modifier        = Modifier.fillMaxSize(),
                             )
-                            SidePanel.SETTINGS -> SettingsScreen(
+                            SidePanel.GIT -> GitPanel(vm = gitVm, modifier = Modifier.fillMaxSize())
+                            SidePanel.SETTINGS -> Column {
+                                GitHubSettingsSection(
+                                    tokenStore = tokenStore,
+                                    authRepo = remember(tokenStore) { GitHubAuthRepository(tokenStore) },
+                                )
+                                SettingsScreen(
                                 settings              = settings,
                                 onPaletteSelected     = { key   -> scope.launch { settingsRepo.setPalette(key) } },
                                 onFontSizeChange      = { size  -> scope.launch { settingsRepo.setFontSize(size) } },
                                 onWordWrapChange      = { v     -> scope.launch { settingsRepo.setWordWrap(v) } },
                                 onShowLineNumbersChange = { v   -> scope.launch { settingsRepo.setShowLineNumbers(v) } },
-                            )
+                                )
+                            }
                         }
                     }
                 }
